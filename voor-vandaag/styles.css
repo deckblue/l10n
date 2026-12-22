@@ -360,6 +360,23 @@ body {
   padding: .6rem;
 }
 
+/* ---------- delen als afbeelding ---------- */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 5.5rem;
+  transform: translateX(-50%);
+  background: var(--inkt);
+  color: var(--achtergrond);
+  padding: .6rem 1.2rem;
+  border-radius: 999px;
+  font-size: .9rem;
+  box-shadow: var(--schaduw);
+  z-index: 20;
+  white-space: nowrap;
+}
+
 @media (min-width: 40rem) {
   .dag-item .datum { flex-basis: 8rem; }
 }

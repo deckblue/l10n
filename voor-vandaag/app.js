@@ -184,6 +184,7 @@ el('btn-overzicht').addEventListener('click', () => {
   const inLijst = el('view-lijst').hidden === false;
   wisselWeergave(inLijst ? 'dag' : 'lijst');
 });
+el('btn-delen').addEventListener('click', delen);
 el('btn-favoriet').addEventListener('click', () => {
   if (state.favorieten.has(state.huidig)) state.favorieten.delete(state.huidig);
   else state.favorieten.add(state.huidig);
@@ -218,6 +219,175 @@ document.addEventListener('touchend', (e) => {
   if (Math.abs(dx) > 70) toonDag(verschuif(state.huidig, dx < 0 ? 1 : -1));
   touchX = null;
 }, { passive: true });
+
+/* ---------- delen als afbeelding ---------- */
+
+function toast(bericht) {
+  const t = el('toast');
+  t.textContent = bericht;
+  t.hidden = false;
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => { t.hidden = true; }, 2200);
+}
+
+function delen() {
+  const item = state.data.get(state.huidig);
+  if (!item || !item.tekst) {
+    toast('Geen tekst om te delen');
+    return;
+  }
+  const canvas = maakDeelAfbeelding(item);
+  canvas.toBlob(async (blob) => {
+    if (!blob) { toast('Aanmaken van afbeelding mislukt'); return; }
+    const bestand = new File([blob], `voor-vandaag-${item.datum}.png`, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [bestand] })) {
+      try {
+        await navigator.share({
+          files: [bestand],
+          title: `Voor Vandaag – ${item.titel}`,
+          text: item.citaat || '',
+        });
+        return;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+    }
+    if (navigator.clipboard && window.ClipboardItem) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        toast('Afbeelding gekopieerd naar klembord');
+        return;
+      } catch (e) { /* val door naar download */ }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = bestand.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast('Afbeelding opgeslagen als download');
+  }, 'image/png');
+}
+
+function maakDeelAfbeelding(item) {
+  const BREEDTE = 1080;
+  const PAD = 110;
+  const MAXW = BREEDTE - 2 * PAD;
+  const SERIF = '"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif';
+  const SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+  const KLEUR = {
+    achtergrond: '#f6f1e8',
+    inkt: '#2e2820',
+    zacht: '#6d6353',
+    accent: '#7a5c44',
+    blok: '#efe6d8',
+  };
+
+  const c = document.createElement('canvas');
+  const ctx = c.getContext('2d');
+  let tekent = false;
+  let y = PAD;
+
+  const regels = (tekst, font) => {
+    ctx.font = font;
+    const woorden = tekst.split(/\s+/).filter(Boolean);
+    const r = [];
+    let regel = '';
+    for (const w of woorden) {
+      const probeer = regel ? regel + ' ' + w : w;
+      if (ctx.measureText(probeer).width > MAXW && regel) {
+        r.push(regel);
+        regel = w;
+      } else {
+        regel = probeer;
+      }
+    }
+    if (regel) r.push(regel);
+    return r;
+  };
+
+  function blok(tekst, font, lh, kleur, x) {
+    const rs = regels(tekst, font);
+    if (tekent) {
+      ctx.font = font;
+      ctx.fillStyle = kleur;
+      ctx.textBaseline = 'top';
+      rs.forEach((r, i) => ctx.fillText(r, x, y + i * lh));
+    }
+    y += rs.length * lh;
+  }
+
+  function tussenruimte(h) { y += h; }
+
+  function pasOpHoogte() {
+    c.width = BREEDTE;
+    c.height = Math.ceil(y + PAD);
+  }
+
+  function meetHoogte(tekst, font, lh) {
+    return regels(tekst, font).length * lh;
+  }
+
+  // pas 1: meten
+  const labelFont = `600 26px ${SANS}`;
+  const titelFont = `500 76px ${SERIF}`;
+  const citaatFont = `italic 40px ${SERIF}`;
+  const auteurFont = `600 26px ${SANS}`;
+  const tekstFont = `36px ${SERIF}`;
+  const voorLabelFont = `700 24px ${SANS}`;
+  const voorTekstFont = `34px ${SERIF}`;
+  const voetFont = `600 24px ${SANS}`;
+
+  const stappen = [
+    () => { blok('VOOR VANDAAG', labelFont, 34, KLEUR.zacht, PAD); tussenruimte(14); },
+    () => { blok(item.titel, titelFont, 90, KLEUR.inkt, PAD); },
+  ];
+  if (item.citaat) {
+    stappen.push(() => { tussenruimte(30); blok('\u201C' + item.citaat + '\u201D', citaatFont, 58, KLEUR.accent, PAD); });
+    if (item.auteur) {
+      stappen.push(() => { tussenruimte(10); blok('\u2014 ' + item.auteur.toUpperCase(), auteurFont, 34, KLEUR.zacht, PAD); });
+    }
+  }
+  stappen.push(() => { tussenruimte(36); blok(item.tekst, tekstFont, 58, KLEUR.inkt, PAD); });
+  if (item.voornemen) {
+    stappen.push(() => {
+      tussenruimte(40);
+      const start = y;
+      // hoogte vooraf meten, zodat de achtergrond vóór de tekst wordt getekend
+      const hoogte = 30 + 8 + meetHoogte(item.voornemen, voorTekstFont, 54);
+      if (tekent) blokAchtergrondOp(start, hoogte);
+      blok('VOOR VANDAAG', voorLabelFont, 30, KLEUR.accent, PAD + 6);
+      tussenruimte(8);
+      blok(item.voornemen, voorTekstFont, 54, KLEUR.inkt, PAD + 6);
+    });
+  }
+
+  function blokAchtergrondOp(start, h) {
+    ctx.fillStyle = KLEUR.blok;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(PAD - 28, start - 18, MAXW + 56, h + 36, 24);
+    else ctx.rect(PAD - 28, start - 18, MAXW + 56, h + 36);
+    ctx.fill();
+  }
+
+  // pas 1: meten
+  stappen.forEach((stap) => stap());
+  tussenruimte(56);
+  blok('Voor Vandaag \u00B7 Anonieme Overeters', voetFont, 30, KLEUR.zacht, PAD);
+  pasOpHoogte();
+
+  // pas 2: tekenen
+  ctx.fillStyle = KLEUR.achtergrond;
+  ctx.fillRect(0, 0, c.width, c.height);
+  y = PAD;
+  tekent = true;
+  stappen.forEach((stap) => stap());
+  tussenruimte(56);
+  blok('Voor Vandaag \u00B7 Anonieme Overeters', voetFont, 30, KLEUR.zacht, PAD);
+
+  return c;
+}
 
 /* ---------- start ---------- */
 
